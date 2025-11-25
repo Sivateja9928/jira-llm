@@ -4,6 +4,8 @@ This project scrapes public issue data from Apache Jira projects and transforms 
 
 ## Quick Start
 
+ This pipeline is fully modular and designed so every component (scraper, transformer, checkpointing, logging) can be used independently or extended for new data sources.
+
 ```bash
 # Setup
 python3 -m venv venv
