@@ -1,0 +1,1 @@
+"""Scraper module for fetching data from Apache Jira."""

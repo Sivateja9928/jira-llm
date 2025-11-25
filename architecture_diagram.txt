@@ -1,0 +1,153 @@
+================================================================================
+                    JIRA LLM PIPELINE ARCHITECTURE
+================================================================================
+
+                              ┌─────────────────┐
+                              │   User Runs     │
+                              │  python main.py │
+                              └────────┬────────┘
+                                       │
+                                       ▼
+                              ┌─────────────────┐
+                              │   main.py       │
+                              │  (Orchestrator) │
+                              └────────┬────────┘
+                                       │
+                    ┌──────────────────┴──────────────────┐
+                    ▼                                     ▼
+          ┌──────────────────┐                  ┌─────────────────┐
+          │  SCRAPING PHASE  │                  │ CHECKPOINT MGR  │
+          │                  │◄─────────────────┤  checkpoint.py  │
+          └────────┬─────────┘                  └─────────────────┘
+                   │                                      ▲
+                   │                                      │
+                   ▼                                      │
+          ┌──────────────────┐                           │
+          │  JiraFetcher     │                           │
+          │   fetcher.py     │                           │
+          │                  │                           │
+          │  - HTTP requests │                           │
+          │  - Pagination    │───────saves progress──────┘
+          │  - Error handling│
+          └────────┬─────────┘
+                   │
+                   │ ┌──────────────────────┐
+                   ├─┤   retry.py           │
+                   │ │  - Exponential       │
+                   │ │    backoff           │
+                   │ │  - Rate limit        │
+                   │ │    handling          │
+                   │ └──────────────────────┘
+                   │
+                   ▼
+          ┌──────────────────┐
+          │   JiraParser     │
+          │   parser.py      │
+          │                  │
+          │  - Normalize     │
+          │  - Extract fields│
+          └────────┬─────────┘
+                   │
+                   ▼
+          ┌──────────────────────────┐
+          │  RAW DATA STORAGE        │
+          │  data/raw/<PROJECT>/     │
+          │                          │
+          │  batch_0001.json         │
+          │  batch_0002.json         │
+          │  ...                     │
+          └────────┬─────────────────┘
+                   │
+                   │
+                   ▼
+          ┌───────────────────────┐
+          │ TRANSFORMATION PHASE  │
+          └────────┬──────────────┘
+                   │
+                   ▼
+          ┌──────────────────┐
+          │  JiraTextCleaner │
+          │   clean.py       │
+          │                  │
+          │  - Strip HTML    │
+          │  - Remove markup │
+          │  - Normalize     │
+          └────────┬─────────┘
+                   │
+                   ▼
+          ┌──────────────────┐
+          │  TaskDeriver     │
+          │  derive_tasks.py │
+          │                  │
+          │  - Summarization │
+          │  - Classification│
+          │  - Q&A pairs     │
+          │  - Title rewrite │
+          │  - Metadata      │
+          └────────┬─────────┘
+                   │
+                   ▼
+          ┌──────────────────┐
+          │  JSONLBuilder    │
+          │  build_jsonl.py  │
+          │                  │
+          │  - Format output │
+          │  - Write JSONL   │
+          └────────┬─────────┘
+                   │
+                   ▼
+          ┌─────────────────────────┐
+          │  FINAL OUTPUT           │
+          │  data/processed/        │
+          │                         │
+          │  dataset.jsonl          │
+          │  (LLM training corpus)  │
+          └─────────────────────────┘
+
+
+SUPPORTING MODULES:
+═══════════════════
+
+┌──────────────────────────────────────────────────────┐
+│  utils/                                              │
+│                                                      │
+│  ┌────────────────┐         ┌──────────────────┐   │
+│  │ logging_config │         │   file_utils     │   │
+│  │                │         │                  │   │
+│  │ - Console logs │         │ - Save/load JSON │   │
+│  │ - File logs    │         │ - Ensure dirs    │   │
+│  │ - Formatting   │         │ - Batch ops      │   │
+│  └────────────────┘         └──────────────────┘   │
+└──────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────┐
+│  tests/                                              │
+│                                                      │
+│  - test_fetcher.py      (HTTP & retry logic)        │
+│  - test_checkpoint.py   (State management)          │
+│  - test_transformer.py  (Cleaning & enrichment)     │
+└──────────────────────────────────────────────────────┘
+
+
+DATA FLOW:
+══════════
+
+1. Jira API → fetcher.py → parser.py → data/raw/<PROJECT>/
+2. data/raw/ → clean.py → derive_tasks.py → build_jsonl.py
+3. → data/processed/dataset.jsonl (final output)
+
+
+ERROR HANDLING:
+═══════════════
+
+┌─────────────┐
+│ HTTP Error  │
+└──────┬──────┘
+       │
+       ├─ 429 (Rate Limit) ──► Wait 60s, retry
+       │
+       ├─ 5xx (Server) ──────► Exponential backoff, retry
+       │
+       ├─ Timeout ───────────► Exponential backoff, retry
+       │
+       └─ 4xx (Client) ──────►
